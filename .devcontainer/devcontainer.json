@@ -2,7 +2,7 @@
   "name": "investment",
   "context": "..",
   "dockerFile": "Dockerfile",
-  "postCreateCommand": "uv sync --locked",
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
   "customizations": {
     "vscode": {
       "settings": {
