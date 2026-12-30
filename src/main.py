@@ -10,8 +10,9 @@ from tqdm import tqdm
 
 PRICE_COLUMNS = ["最安値", "最高値", "現在値", "スケール(0-100)"]
 MARKET_COLUMN = "市場・商品区分"
-LISTING_FILE = Path(__file__).resolve().parents[1] / "data" / "data_j.xls"
-OUTPUT_FILE = LISTING_FILE.with_name("investment_stats.csv")
+INDUSTRY_COLUMN = "33業種区分"
+LISTING_CSV = Path(__file__).resolve().parents[1] / "data" / "data_j.csv"
+OUTPUT_FILE = LISTING_CSV.with_name("investment_stats.csv")
 
 
 def _as_series(value: pd.Series | pd.DataFrame | None) -> pd.Series | None:
@@ -101,9 +102,14 @@ def add_listing_metadata(
         result[MARKET_COLUMN] = codes.map(catalog[MARKET_COLUMN])
     else:
         result[MARKET_COLUMN] = None
+    if INDUSTRY_COLUMN in catalog.columns:
+        result[INDUSTRY_COLUMN] = codes.map(catalog[INDUSTRY_COLUMN])
+    else:
+        result[INDUSTRY_COLUMN] = None
 
-    columns = ["銘柄名", MARKET_COLUMN] + [
-        column for column in result.columns if column not in ("銘柄名", MARKET_COLUMN)
+    metadata_columns = ["銘柄名", MARKET_COLUMN, INDUSTRY_COLUMN]
+    columns = metadata_columns + [
+        column for column in result.columns if column not in metadata_columns
     ]
     return result[columns]
 
@@ -164,7 +170,9 @@ def download_batches(
 
 
 def main() -> None:
-    listing_df = pd.read_excel(LISTING_FILE)
+    listing_df = pd.read_csv(
+        LISTING_CSV, encoding="utf-8-sig", dtype={"コード": str}
+    )
     print("columns:", listing_df.columns.tolist())
     print(listing_df.head(3).to_string(index=False))
 

@@ -13,6 +13,7 @@ uv sync --locked
 ## 実行
 
 東証上場銘柄の株価データを取得し、結果を `data/investment_stats.csv` に保存します。取得状況は `tqdm` のステータスバーに表示し、進捗やエラーのログは標準出力に表示します。
+銘柄一覧は `data/data_j.csv` を読み込み、`33業種区分` もこの一覧から付与します。
 
 ```sh
 uv run --locked python src/main.py
