@@ -11,6 +11,7 @@ from tqdm import tqdm
 PRICE_COLUMNS = ["最安値", "最高値", "現在値", "スケール(0-100)"]
 MARKET_COLUMN = "市場・商品区分"
 INDUSTRY_COLUMN = "33業種区分"
+PER_FIELDS = {"実績PER": "trailingPE", "予想PER": "forwardPE"}
 LISTING_CSV = Path(__file__).resolve().parents[1] / "data" / "data_j.csv"
 OUTPUT_FILE = LISTING_CSV.with_name("investment_stats.csv")
 
@@ -108,6 +109,35 @@ def add_listing_metadata(
         result[INDUSTRY_COLUMN] = None
 
     metadata_columns = ["銘柄名", MARKET_COLUMN, INDUSTRY_COLUMN]
+    columns = metadata_columns + [
+        column for column in result.columns if column not in metadata_columns
+    ]
+    return result[columns]
+
+
+def add_yfinance_per(stats_df: pd.DataFrame) -> pd.DataFrame:
+    result = stats_df.copy()
+    tickers = result.index.astype(str).tolist()
+    info_by_ticker = (
+        yf.Tickers(tickers).get_info(progress=True) if tickers else {}
+    )
+
+    for column, field in PER_FIELDS.items():
+        values = {
+            ticker: info[field]
+            for ticker, info in info_by_ticker.items()
+            if info and info.get(field) is not None
+        }
+        result[column] = pd.Series(values, dtype="object").reindex(result.index)
+        available = result[column].notna().sum()
+        print(f"{column}取得: {available}/{len(result)} 銘柄")
+
+    metadata_columns = [
+        "銘柄名",
+        MARKET_COLUMN,
+        INDUSTRY_COLUMN,
+        *PER_FIELDS,
+    ]
     columns = metadata_columns + [
         column for column in result.columns if column not in metadata_columns
     ]
@@ -212,8 +242,8 @@ def main() -> None:
         print("失敗銘柄の先頭30件:", failed_tickers[:30])
 
     stats_df = compute_ticker_stats(stock_df)
-    stats_df = stats_df.sort_values("スケール(0-100)", ascending=False)
     stats_df = add_listing_metadata(stats_df, listing_df)
+    stats_df = add_yfinance_per(stats_df)
     df_sorted = stats_df.sort_values("スケール(0-100)", ascending=True).copy()
     df_sorted.loc[:, PRICE_COLUMNS] = df_sorted[PRICE_COLUMNS].round(2)
     df_sorted.to_csv(OUTPUT_FILE, encoding="utf-8-sig", index_label="ticker")
