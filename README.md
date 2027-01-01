@@ -14,7 +14,7 @@ uv sync --locked
 
 東証上場銘柄の株価データを取得し、結果を `data/investment_stats.csv` に保存します。取得状況は `tqdm` のステータスバーに表示し、進捗やエラーのログは標準出力に表示します。
 銘柄一覧は `data/data_j.csv` を読み込み、`33業種区分` もこの一覧から付与します。
-yfinanceから実績PER（TTM）と予想PERも取得します。Yahoo Finance側に値がない銘柄や取得できない銘柄は空欄になります。
+yfinanceから実績PER（TTM）と予想PERも取得します。各PER列には取得状態も出力し、「取得済み」「データなし」「取得失敗」「レート制限で未取得」を区別します。50銘柄ごとに2秒待機し、レート制限時は30・60・120秒待って未処理銘柄から再開します。
 
 ```sh
 uv run --locked python src/main.py

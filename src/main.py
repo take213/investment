@@ -7,11 +7,22 @@ import time
 import pandas as pd
 import yfinance as yf
 from tqdm import tqdm
+from curl_cffi.requests.exceptions import RequestException
+from yfinance.exceptions import YFException, YFRateLimitError
 
 PRICE_COLUMNS = ["最安値", "最高値", "現在値", "スケール(0-100)"]
 MARKET_COLUMN = "市場・商品区分"
 INDUSTRY_COLUMN = "33業種区分"
 PER_FIELDS = {"実績PER": "trailingPE", "予想PER": "forwardPE"}
+PER_BATCH_SIZE = 50
+PER_BATCH_PAUSE_SECONDS = 2
+PER_RATE_LIMIT_WAIT_SECONDS = (30, 60, 120)
+INFO_FETCHED = "取得成功"
+INFO_FETCH_FAILED = "取得失敗"
+INFO_RATE_LIMITED = "レート制限で未取得"
+PER_DATA_MISSING = "データなし（情報取得成功・PER項目なし）"
+PER_FETCHED = "取得済み"
+PER_STATUS_UNKNOWN = "判定不能（前回取得状態未記録）"
 LISTING_CSV = Path(__file__).resolve().parents[1] / "data" / "data_j.csv"
 OUTPUT_FILE = LISTING_CSV.with_name("investment_stats.csv")
 
@@ -115,28 +126,115 @@ def add_listing_metadata(
     return result[columns]
 
 
+def fetch_yfinance_info(
+    tickers: list[str],
+) -> tuple[dict[str, dict[str, object]], dict[str, str]]:
+    info_by_ticker: dict[str, dict[str, object]] = {}
+    status_by_ticker: dict[str, str] = {}
+    failures: dict[str, str] = {}
+    pending = tickers.copy()
+    rate_limit_retries = 0
+    hide_exceptions = yf.config.debug.hide_exceptions
+    yf.config.debug.hide_exceptions = False
+
+    try:
+        with tqdm(total=len(tickers), desc="PER情報取得", unit="銘柄") as progress:
+            while pending:
+                batch = pending[:PER_BATCH_SIZE]
+                remaining = pending[PER_BATCH_SIZE:]
+                for index, ticker in enumerate(batch):
+                    try:
+                        info = yf.Ticker(ticker).get_info()
+                    except YFRateLimitError:
+                        pending = batch[index:] + remaining
+                        if rate_limit_retries >= len(PER_RATE_LIMIT_WAIT_SECONDS):
+                            for pending_ticker in pending:
+                                status_by_ticker[pending_ticker] = INFO_RATE_LIMITED
+                            print(
+                                "レート制限が継続したためPER取得を中断します。"
+                                f"未処理: {len(pending)} 銘柄"
+                            )
+                            pending = []
+                            break
+
+                        wait_seconds = PER_RATE_LIMIT_WAIT_SECONDS[
+                            rate_limit_retries
+                        ]
+                        rate_limit_retries += 1
+                        print(
+                            f"Yahoo Financeのレート制限。{wait_seconds} 秒待って"
+                            f"未処理 {len(pending)} 銘柄から再開します "
+                            f"({rate_limit_retries}/{len(PER_RATE_LIMIT_WAIT_SECONDS)})。"
+                        )
+                        time.sleep(wait_seconds)
+                        break
+                    except (YFException, RequestException) as error:
+                        status_by_ticker[ticker] = INFO_FETCH_FAILED
+                        failures[ticker] = f"{type(error).__name__}: {error}"
+                        progress.update(1)
+                        rate_limit_retries = 0
+                    else:
+                        info_by_ticker[ticker] = info
+                        status_by_ticker[ticker] = INFO_FETCHED
+                        progress.update(1)
+                        rate_limit_retries = 0
+                else:
+                    pending = remaining
+                    if pending:
+                        time.sleep(PER_BATCH_PAUSE_SECONDS)
+    finally:
+        yf.config.debug.hide_exceptions = hide_exceptions
+
+    if failures:
+        print(f"PER情報取得失敗: {len(failures)} 銘柄")
+        for ticker, error in list(failures.items())[:10]:
+            print(f"  {ticker}: {error}")
+
+    return info_by_ticker, status_by_ticker
+
+
 def add_yfinance_per(stats_df: pd.DataFrame) -> pd.DataFrame:
     result = stats_df.copy()
     tickers = result.index.astype(str).tolist()
-    info_by_ticker = (
-        yf.Tickers(tickers).get_info(progress=True) if tickers else {}
-    )
+    if tickers:
+        info_by_ticker, fetch_status_by_ticker = fetch_yfinance_info(tickers)
+    else:
+        info_by_ticker = {}
+        fetch_status_by_ticker = {}
 
     for column, field in PER_FIELDS.items():
-        values = {
-            ticker: info[field]
-            for ticker, info in info_by_ticker.items()
-            if info and info.get(field) is not None
-        }
-        result[column] = pd.Series(values, dtype="object").reindex(result.index)
-        available = result[column].notna().sum()
-        print(f"{column}取得: {available}/{len(result)} 銘柄")
+        values = {}
+        statuses = {}
+        for ticker in tickers:
+            fetch_status = fetch_status_by_ticker.get(ticker, PER_STATUS_UNKNOWN)
+            if fetch_status != INFO_FETCHED:
+                statuses[ticker] = fetch_status
+                continue
 
+            value = info_by_ticker[ticker].get(field)
+            if value is None or pd.isna(value):
+                statuses[ticker] = PER_DATA_MISSING
+            else:
+                values[ticker] = value
+                statuses[ticker] = PER_FETCHED
+
+        result[column] = pd.Series(values, dtype="object").reindex(result.index)
+        status_column = f"{column}取得状態"
+        result[status_column] = pd.Series(statuses, dtype="object").reindex(
+            result.index
+        )
+        print(f"{status_column}: {result[status_column].value_counts().to_dict()}")
+
+    per_columns = [
+        item
+        for column in PER_FIELDS
+        for item in (column, f"{column}取得状態")
+    ]
     metadata_columns = [
         "銘柄名",
         MARKET_COLUMN,
         INDUSTRY_COLUMN,
-        *PER_FIELDS,
+        *per_columns,
     ]
     columns = metadata_columns + [
         column for column in result.columns if column not in metadata_columns
