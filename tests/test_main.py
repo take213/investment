@@ -28,7 +28,7 @@ class FetchYfinanceInfoTests(unittest.TestCase):
         fetch_status = {
             "1301.T": main.INFO_FETCHED,
             "1302.T": main.INFO_FETCHED,
-            "1303.T": main.INFO_FETCH_FAILED,
+            "1303.T": f"{main.INFO_FETCH_FAILED}: RequestException: connection failed",
             "1304.T": main.INFO_RATE_LIMITED,
         }
 
@@ -38,27 +38,31 @@ class FetchYfinanceInfoTests(unittest.TestCase):
             result = main.add_yfinance_per(stats)
 
         self.assertEqual(
-            result.columns[3:7].tolist(),
+            result.columns[3:5].tolist(),
             [
                 "実績PER",
-                "実績PER取得状態",
                 "予想PER",
-                "予想PER取得状態",
             ],
         )
+        self.assertNotIn("実績PER取得状態", result.columns)
+        self.assertNotIn("予想PER取得状態", result.columns)
         self.assertEqual(result.loc["1301.T", "実績PER"], 12.5)
         self.assertEqual(result.loc["1301.T", "予想PER"], 10.2)
+        self.assertTrue(pd.isna(result.loc["1302.T", "実績PER"]))
+        self.assertTrue(pd.isna(result.loc["1302.T", "予想PER"]))
         self.assertEqual(
-            result.loc["1302.T", "実績PER取得状態"], main.PER_DATA_MISSING
+            result.loc["1303.T", "実績PER"],
+            "取得失敗: RequestException: connection failed",
         )
         self.assertEqual(
-            result.loc["1302.T", "予想PER取得状態"], main.PER_DATA_MISSING
+            result.loc["1303.T", "予想PER"],
+            "取得失敗: RequestException: connection failed",
         )
         self.assertEqual(
-            result.loc["1303.T", "実績PER取得状態"], main.INFO_FETCH_FAILED
+            result.loc["1304.T", "実績PER"], main.INFO_RATE_LIMITED
         )
         self.assertEqual(
-            result.loc["1304.T", "予想PER取得状態"], main.INFO_RATE_LIMITED
+            result.loc["1304.T", "予想PER"], main.INFO_RATE_LIMITED
         )
 
     def test_rate_limit_waits_and_resumes_at_unprocessed_ticker(self) -> None:
@@ -110,7 +114,10 @@ class FetchYfinanceInfoTests(unittest.TestCase):
 
         self.assertEqual(info_by_ticker, {"1301.T": {}})
         self.assertEqual(status_by_ticker["1301.T"], main.INFO_FETCHED)
-        self.assertEqual(status_by_ticker["1302.T"], main.INFO_FETCH_FAILED)
+        self.assertEqual(
+            status_by_ticker["1302.T"],
+            "取得失敗: RequestException: connection failed",
+        )
 
     def test_stops_after_configured_rate_limit_retries(self) -> None:
         class RateLimitedTicker:

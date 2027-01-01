@@ -20,8 +20,6 @@ PER_RATE_LIMIT_WAIT_SECONDS = (30, 60, 120)
 INFO_FETCHED = "取得成功"
 INFO_FETCH_FAILED = "取得失敗"
 INFO_RATE_LIMITED = "レート制限で未取得"
-PER_DATA_MISSING = "データなし（情報取得成功・PER項目なし）"
-PER_FETCHED = "取得済み"
 PER_STATUS_UNKNOWN = "判定不能（前回取得状態未記録）"
 LISTING_CSV = Path(__file__).resolve().parents[1] / "data" / "data_j.csv"
 OUTPUT_FILE = LISTING_CSV.with_name("investment_stats.csv")
@@ -169,8 +167,11 @@ def fetch_yfinance_info(
                         time.sleep(wait_seconds)
                         break
                     except (YFException, RequestException) as error:
-                        status_by_ticker[ticker] = INFO_FETCH_FAILED
-                        failures[ticker] = f"{type(error).__name__}: {error}"
+                        error_reason = f"{type(error).__name__}: {error}"
+                        status_by_ticker[ticker] = (
+                            f"{INFO_FETCH_FAILED}: {error_reason}"
+                        )
+                        failures[ticker] = error_reason
                         progress.update(1)
                         rate_limit_retries = 0
                     else:
@@ -204,37 +205,23 @@ def add_yfinance_per(stats_df: pd.DataFrame) -> pd.DataFrame:
 
     for column, field in PER_FIELDS.items():
         values = {}
-        statuses = {}
         for ticker in tickers:
             fetch_status = fetch_status_by_ticker.get(ticker, PER_STATUS_UNKNOWN)
             if fetch_status != INFO_FETCHED:
-                statuses[ticker] = fetch_status
+                values[ticker] = fetch_status
                 continue
 
             value = info_by_ticker[ticker].get(field)
-            if value is None or pd.isna(value):
-                statuses[ticker] = PER_DATA_MISSING
-            else:
+            if value is not None and not pd.isna(value):
                 values[ticker] = value
-                statuses[ticker] = PER_FETCHED
 
         result[column] = pd.Series(values, dtype="object").reindex(result.index)
-        status_column = f"{column}取得状態"
-        result[status_column] = pd.Series(statuses, dtype="object").reindex(
-            result.index
-        )
-        print(f"{status_column}: {result[status_column].value_counts().to_dict()}")
 
-    per_columns = [
-        item
-        for column in PER_FIELDS
-        for item in (column, f"{column}取得状態")
-    ]
     metadata_columns = [
         "銘柄名",
         MARKET_COLUMN,
         INDUSTRY_COLUMN,
-        *per_columns,
+        *PER_FIELDS,
     ]
     columns = metadata_columns + [
         column for column in result.columns if column not in metadata_columns
